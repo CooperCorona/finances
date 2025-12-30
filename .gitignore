@@ -1,3 +1,4 @@
 .env
 **/*.pdf
 env/*
+.last_prompt.txt

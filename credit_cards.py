@@ -1,14 +1,16 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List
 import pypdf
 import re
+import uuid
 
 @dataclass
 class Transaction:
     business: str
     price: float
-    start_date: str
-    end_date: str
+    transaction_date: str
+    post_date: str
+    id: uuid.UUID = field(default_factory=lambda: uuid.uuid4())
 
     def __post_init__(self):
         if isinstance(self.price, str):
@@ -27,43 +29,43 @@ def parse_capital_one_statement(name, text):
     other_credits_match = re.search(other_credits_pattern, text)
     other_credits_amount = float(other_credits_match.group(1)) if other_credits_match else 0.0
     transactions = []
-    transaction_block_pattern = r'(TIMOTHY C KNAAK|LIZ KNAAK) #\d{4}: Transactions(.+?)(TIMOTHY C KNAAK|LIZ KNAAK) #\d{4}: Total Transactions'
-    transaction_block_matches = re.findall(transaction_block_pattern, text, re.DOTALL)
-    transaction_blocks = [tb[1] for tb in transaction_block_matches]
+    # Extract the transaction data from the CSV format in the PDF
+    # The CSV data is in a specific format with a header row and transaction rows
+    # The header row is: Date,Amount,Card,Category,Description
+    # We'll look for the data after the header row and before the end of the document
+    transaction_lines = []
+    lines = text.split('\n')
+    header_found = False
+    for line in lines:
+        if not header_found:
+            if line.startswith('Date,Amount,Card,Category,Description'):
+                header_found = True
+                continue
+        else:
+            if line.strip() == '':
+                break
+            transaction_lines.append(line)
 
-    transaction_pattern = re.compile(r'''
-        (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)   # Month
-        \s*                                                 # Optional whitespace
-        (\d+)                                               # Day
-        \s*                                                 # Optional whitespace
-        (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)   # Month
-        \s*                                                 # Optional whitespace
-        (\d+)                                               # Day
-        \s*                                                 # Optional whitespace
-        (.+?)                                               # Business name
-        \s*                                                 # Optional whitespace
-        \$                                                  # Dollar sign
-        ([\d,.]+)                                           # Price
-    ''', re.VERBOSE)
+    # Process the transaction lines
+    for line in transaction_lines:
+        parts = line.split(',')
+        if len(parts) >= 5:
+            date = parts[0].strip().strip('"')
+            amount = parts[1].strip().strip('"')
+            card = parts[2].strip().strip('"')
+            category = parts[3].strip().strip('"')
+            description = parts[4].strip().strip('"')
 
-    for transaction_block in transaction_blocks:
-        matches = transaction_pattern.findall(transaction_block)
-
-        for match in matches:
-            start_month = match[0]
-            start_day = match[1]
-            end_month = match[2]
-            end_day = match[3]
-            business_name = match[4].strip()
-            price_str = match[5].replace(',', '')
-
+            # The date is in MM/DD/YYYY format
+            # The amount is in $X.XX format
             try:
-                price = float(price_str)
+                price = float(amount)
+                # Use the date as both transaction and post date
                 transactions.append(Transaction(
-                    business=business_name,
+                    business=description,
                     price=price,
-                    start_date=f"{start_month} {start_day}",
-                    end_date=f"{end_month} {end_day}"
+                    transaction_date=date,
+                    post_date=date
                 ))
             except ValueError:
                 continue
@@ -72,7 +74,6 @@ def parse_capital_one_statement(name, text):
     return Statement(name, transactions, total, other_credits_amount)
 
 def parse_chase_statement(name, text):
-    print(text)
     pattern = re.compile(r'''
         (\d{2}/\d{2})               # Date in MM/DD format
         \s+                         # One or more whitespace characters
@@ -94,8 +95,8 @@ def parse_chase_statement(name, text):
             transaction = Transaction(
                 business=business_name,
                 price=price,
-                start_date=date_str,
-                end_date=date_str
+                transaction_date=date_str,
+                post_date=date_str
             )
             # Exclude the payment for the last statement
             if business_name == 'AUTOMATIC PAYMENT - THANK YOU':
@@ -124,3 +125,6 @@ def parse_statement(pdf_file_name):
         return parse_capital_one_statement(pdf_file_name, text)
     else:
         print(f'Invalid statement: {pdf_file_name}')
+
+def parse_statement_list(pdf_file_names):
+    return [parse_statement(pdf_file_name) for pdf_file_name in pdf_file_names if parse_statement(pdf_file_name)]
