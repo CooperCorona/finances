@@ -58,6 +58,13 @@ def filter_business(business: str) -> str:
     return business
 
 def validate_categories(categories_file: str):
+    """
+    Validate categories and return duplicate businesses found.
+
+    Returns:
+        dict: Dictionary containing missing businesses, extra businesses,
+              and duplicate businesses found during validation
+    """
     # Read the categories.json file
     with open(categories_file, 'r') as f:
         categories = json.load(f)
@@ -65,6 +72,7 @@ def validate_categories(categories_file: str):
     # Create a dictionary to track all entries (case-insensitive)
     all_entries = {}
     all_category_entries = set()
+    duplicates = []
 
     # Iterate through each category and its entries
     for category, entries in categories.items():
@@ -72,9 +80,11 @@ def validate_categories(categories_file: str):
             all_category_entries.add(entry)
             if entry in all_entries:
                 # If we've seen this entry before, it's a duplicate
-                print(f"Duplicate entry found: '{entry}' in category '{category}'")
-                print(f"Previously found in category '{all_entries[entry]}'")
-                print()
+                duplicates.append({
+                    "entry": entry,
+                    "category": category,
+                    "previous_category": all_entries[entry]
+                })
             else:
                 # Otherwise, add it to our tracking dictionary
                 all_entries[entry] = category
@@ -83,9 +93,7 @@ def validate_categories(categories_file: str):
     statement_businesses = get_businesses_from_statements()
 
     # Filter businesses to match the category format
-    filtered_businesses = set()
-    for business in statement_businesses:
-        filtered_businesses.add(filter_business(business))
+    filtered_businesses = {filter_business(entry) for entry in statement_businesses}
 
     # Check for businesses in statements that aren't in categories (case-insensitive comparison)
     # Convert all category entries to lowercase for comparison
@@ -106,16 +114,12 @@ def validate_categories(categories_file: str):
         if filtered_category_business.lower() not in {b.lower() for b in filtered_businesses}:
             extra_businesses.add(business)
 
-    # Write extra businesses to artifacts directory
-    artifacts_dir = "artifacts"
-    if not os.path.exists(artifacts_dir):
-        os.makedirs(artifacts_dir)
-
-    # Return structured data
+    # Return structured data with duplicate businesses
     return {
         "missing_businesses": sorted(missing_businesses),
         "extra_businesses": sorted(extra_businesses),
-        "all_category_entries": all_category_entries
+        "all_category_entries": all_category_entries,
+        "duplicates": duplicates
     }
 
 if __name__ == "__main__":
