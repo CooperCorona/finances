@@ -7,7 +7,11 @@ from pydantic_ai.models.openai import OpenAIModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from dotenv import load_dotenv
 from validate import validate_categories, get_businesses_from_statements
-from combine_utils import combine_categories, deduplicate_entries, remove_extra_businesses
+from combine_utils import (
+    combine_categories,
+    deduplicate_entries,
+    remove_extra_businesses,
+)
 import traceback
 
 # Load environment variables
@@ -57,11 +61,25 @@ def write_output(index, output_text):
     os.makedirs("artifacts", exist_ok=True)
 
     # Write output
+    json_output = json.loads(output_text)
     with open(f"artifacts/output_{index}.json", "w") as f:
-        json.dump(json.loads(output_text), f, indent=2)
+        json.dump(json_output, f, indent=2)
+    return json_output
 
 
-async def categorize_missing_businesses(agent, missing_businesses, existing_categories, index):
+def write_deduplicated(index, deduplicated_data):
+    """Write deduplicated data to artifacts directory"""
+    # Create artifacts directory if it doesn't exist
+    os.makedirs("artifacts", exist_ok=True)
+
+    # Write deduplicated data
+    with open(f"artifacts/deduplicated_{index}.json", "w") as f:
+        json.dump(deduplicated_data, f, indent=2)
+
+
+async def categorize_missing_businesses(
+    agent, missing_businesses, existing_categories, index
+):
     # Create a prompt for the LLM
     system_prompt = """
     You are a transaction categorizer. Given a list of businesses, derived from entries
@@ -103,7 +121,9 @@ async def categorize_missing_businesses(agent, missing_businesses, existing_cate
         raise e
 
 
-async def agent_loop_missing_businesses(agent, missing_businesses, existing_categories):
+async def agent_loop_missing_businesses(
+    agent, missing_businesses, existing_categories, verbose
+):
     # Iterative processing - for now just one iteration
     index = 1
     try:
@@ -113,20 +133,26 @@ async def agent_loop_missing_businesses(agent, missing_businesses, existing_cate
         async for chunk in categorize_missing_businesses(
             agent, missing_businesses, existing_categories, index
         ):
-            print(chunk, end="")
+            if verbose:
+                print(chunk, end="")
             result += chunk
             # Don't print chunks here - let main handle printing the final result
 
-        write_output(index, result)
+        categorized_businesses = write_output(index, result)
 
         # Combine the new categories with existing ones
-        combine_categories(
+        combined_categories = combine_categories(
             existing_categories,
-            f"artifacts/output_{index}.json",
-            f"artifacts/combined_output_{index}.json"
+            categorized_businesses,
         )
 
-        print("Results saved to new_categories.json")
+        # Deduplicate entries in the combined output
+        with open(f"artifacts/combined_output_{index}.json", "w") as f:
+            json.dump(combined_categories, f, indent=2)
+
+        deduplicated_categories = deduplicate_entries(combined_categories)
+        write_deduplicated(index, deduplicated_categories)
+        return deduplicated_categories
 
     except Exception as e:
         print(f"Error: {e}")
@@ -150,21 +176,49 @@ async def main():
         action="store_true",
         help="Test for missing businesses without running the agent to categorize them",
     )
+    parser.add_argument(
+        "--verbose",
+        "-v",
+        action="store_true",
+        help="Prints verbose logs",
+    )
     args = parser.parse_args()
+
+    # Clear artifacts directory unless it's a dry run
+    if not args.dry_run:
+        if os.path.exists("artifacts"):
+            for filename in os.listdir("artifacts"):
+                file_path = os.path.join("artifacts", filename)
+                if os.path.isfile(file_path):
+                    os.remove(file_path)
+        else:
+            os.makedirs("artifacts", exist_ok=True)
 
     # Load existing categories
     with open(args.categories, "r") as f:
-        existing_categories = json.load(f)
+        businesses = json.load(f)
 
     # Get businesses from credit card statements
     statement_businesses = get_businesses_from_statements()
 
     # Validate categories and get missing businesses
     print("Running validation to get missing businesses...")
-    results = validate_categories(existing_categories, statement_businesses)
+    results = validate_categories(businesses, statement_businesses)
     missing_businesses = set(results["missing_businesses"])
 
     agent = make_agent("qwen@40k")
+
+    extra_businesses = set(results["extra_businesses"])
+    if len(extra_businesses) == 0:
+        print("No extra businesses found.")
+    else:
+        print(f"Found {len(extra_businesses)} extra businesses:")
+        print(f"{extra_businesses}")
+        # Remove extra businesses from existing categories
+        businesses = remove_extra_businesses(businesses, extra_businesses)
+        with open("artifacts/removed_categories.json", "w") as f:
+            json.dump(businesses, f, indent=2)
+
     if len(missing_businesses) == 0:
         print("All businesses accounted for.")
     else:
@@ -173,27 +227,9 @@ async def main():
         if args.dry_run:
             print("Dry run mode - skipping actual categorization")
         else:
-            await agent_loop_missing_businesses(agent, missing_businesses, existing_categories)
-
-    extra_businesses = set(results["extra_businesses"])
-    if len(extra_businesses) == 0:
-        print("No extra businesses found.")
-    else:
-        print(f"Found {len(extra_businesses)} extra businesses:")
-        print(f"{extra_businesses}")
-        businesses = remove_extra_businesses(existing_categories, extra_businesses)
-        with open("artifacts/removed_categories.json", "w") as f:
-            json.dump(businesses, f, indent=2)
-        print("Removed extraneous businesses, written to artifacts/removed_categories.json")
-        # Deduplicate extra businesses and write to artifacts
-        #
-        # Whoops, we want to remove entries, not deduplicate them.
-        #
-        # os.makedirs("artifacts", exist_ok=True)
-        # deduplicated_extra_businesses = deduplicate_entries(existing_categories)
-        # with open("artifacts/deduplicated_categories.json", "w") as f:
-        #     json.dump(deduplicated_extra_businesses, f, indent=2)
-        # print("Deduplicated extra businesses written to artifacts/deduplicated_categories.json")
+            businesses = await agent_loop_missing_businesses(
+                agent, missing_businesses, businesses, args.verbose
+            )
 
 
 if __name__ == "__main__":
