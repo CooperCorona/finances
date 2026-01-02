@@ -101,8 +101,15 @@ def validate_categories(categories_file: str):
     # Find extra businesses (case-insensitive)
     extra_businesses = set()
     for business in all_category_entries:
-        if business.lower() not in {b.lower() for b in filtered_businesses}:
+        # Filter the category business name before comparison
+        filtered_category_business = filter_business(business)
+        if filtered_category_business.lower() not in {b.lower() for b in filtered_businesses}:
             extra_businesses.add(business)
+
+    # Write extra businesses to artifacts directory
+    artifacts_dir = "artifacts"
+    if not os.path.exists(artifacts_dir):
+        os.makedirs(artifacts_dir)
 
     # Return structured data
     return {

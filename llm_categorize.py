@@ -7,6 +7,7 @@ from pydantic_ai.models.openai import OpenAIModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from dotenv import load_dotenv
 from validate import validate_categories
+from combine_utils import combine_categories, deduplicate_entries, remove_extra_businesses
 import traceback
 
 # Load environment variables
@@ -118,6 +119,13 @@ async def agent_loop_missing_businesses(agent, missing_businesses, existing_cate
 
         write_output(index, result)
 
+        # Combine the new categories with existing ones
+        combine_categories(
+            existing_categories,
+            f"artifacts/output_{index}.json",
+            f"artifacts/combined_output_{index}.json"
+        )
+
         print("Results saved to new_categories.json")
 
     except Exception as e:
@@ -136,7 +144,12 @@ async def main():
         default="categories.json",
         help="Path to categories JSON file (default: categories.json)",
     )
-    parser.add_argument("--output", "-o", help="Output file for structured results")
+    parser.add_argument(
+        "--dry-run",
+        "-d",
+        action="store_true",
+        help="Test for missing businesses without running the agent to categorize them",
+    )
     args = parser.parse_args()
 
     # Load existing categories
@@ -148,23 +161,36 @@ async def main():
     results = validate_categories(args.categories)
     missing_businesses = set(results["missing_businesses"])
 
-    if not missing_businesses:
-        print("No missing businesses found. All businesses are already categorized.")
-        return
-
     agent = make_agent("qwen@40k")
     if len(missing_businesses) == 0:
         print("All businesses accounted for.")
     else:
         print(f"Found {len(missing_businesses)} missing businesses to categorize")
-        await agent_loop_missing_businesses(agent, missing_businesses, existing_categories)
-    
+        print(f"{missing_businesses}")
+        if args.dry_run:
+            print("Dry run mode - skipping actual categorization")
+        else:
+            await agent_loop_missing_businesses(agent, missing_businesses, existing_categories)
+
     extra_businesses = set(results["extra_businesses"])
     if len(extra_businesses) == 0:
         print("No extra businesses found.")
     else:
         print(f"Found {len(extra_businesses)} extra businesses:")
         print(f"{extra_businesses}")
+        businesses = remove_extra_businesses(existing_categories, extra_businesses)
+        with open("artifacts/removed_categories.json", "w") as f:
+            json.dump(businesses, f, indent=2)
+        print("Removed extraneous businesses, written to artifacts/removed_categories.json")
+        # Deduplicate extra businesses and write to artifacts
+        #
+        # Whoops, we want to remove entries, not deduplicate them.
+        #
+        # os.makedirs("artifacts", exist_ok=True)
+        # deduplicated_extra_businesses = deduplicate_entries(existing_categories)
+        # with open("artifacts/deduplicated_categories.json", "w") as f:
+        #     json.dump(deduplicated_extra_businesses, f, indent=2)
+        # print("Deduplicated extra businesses written to artifacts/deduplicated_categories.json")
 
 
 if __name__ == "__main__":
