@@ -6,7 +6,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from dotenv import load_dotenv
-from validate import validate_categories
+from validate import validate_categories, get_businesses_from_statements
 from combine_utils import combine_categories, deduplicate_entries, remove_extra_businesses
 import traceback
 
@@ -156,9 +156,12 @@ async def main():
     with open(args.categories, "r") as f:
         existing_categories = json.load(f)
 
+    # Get businesses from credit card statements
+    statement_businesses = get_businesses_from_statements()
+
     # Validate categories and get missing businesses
     print("Running validation to get missing businesses...")
-    results = validate_categories(args.categories)
+    results = validate_categories(existing_categories, statement_businesses)
     missing_businesses = set(results["missing_businesses"])
 
     agent = make_agent("qwen@40k")
